@@ -61,6 +61,18 @@ function normalizePackages(value: unknown): string[] | undefined {
   return packages.length > 0 ? packages : undefined
 }
 
+/**
+ * 字符串列表（`hide_maps` / `default_hide_maps`）。与 `packages` 不同，空数组有意义：
+ * 模板/应用里写 `hide_maps = []` 表示「不继承全局默认」，因此原样保留空数组。
+ */
+function normalizeStringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined
+  }
+
+  return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+}
+
 function normalizeCustomProps(value: unknown): CustomProps | undefined {
   if (!isRecord(value)) {
     return undefined
@@ -147,6 +159,13 @@ function normalizeDeviceInfoFields(source: UnknownRecord): Partial<DeviceInfo> {
     normalized.force_denylist_unmount = forceDenylistUnmount
   }
 
+  // 手写 TOML 的高级项：WebUI 表单不编辑它，但保存时必须原样保留
+  // （旧实现在这里丢掉了 hide_maps，任何一次 WebUI 保存都会把它从 config.toml 里删掉）。
+  const hideMaps = normalizeStringList(source.hide_maps)
+  if (hideMaps !== undefined) {
+    normalized.hide_maps = hideMaps
+  }
+
   const companionResetprop = asOptionalBoolean(source.companion_resetprop)
   if (companionResetprop !== undefined) {
     normalized.companion_resetprop = companionResetprop
@@ -199,6 +218,11 @@ export function sanitizeConfigForSave(input: Config): Config {
 
   if (input.debug === true) {
     normalized.debug = true
+  }
+
+  const defaultHideMaps = normalizeStringList(input.default_hide_maps)
+  if (defaultHideMaps !== undefined && defaultHideMaps.length > 0) {
+    normalized.default_hide_maps = defaultHideMaps
   }
 
   if (input.templates) {

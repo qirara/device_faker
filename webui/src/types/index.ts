@@ -42,6 +42,8 @@ export interface DeviceInfo {
   dpi?: number
   custom_props?: CustomProps
   force_denylist_unmount?: boolean
+  /** 要从 /proc/self/maps 中清除的属性映射模式（手写 TOML 的高级项；空数组 = 显式不清除） */
+  hide_maps?: string[]
   companion_resetprop?: boolean
 }
 
@@ -128,6 +130,8 @@ export interface OnlineTemplateCacheEntry<T> {
 export interface Config {
   default_force_denylist_unmount?: boolean
   debug?: boolean
+  /** 全局默认的 hide_maps（手写 TOML 的高级项） */
+  default_hide_maps?: string[]
   templates?: Record<string, Template>
   apps?: AppConfig[]
 }
