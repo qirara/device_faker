@@ -162,6 +162,8 @@ fn build(release: bool, verbose: bool) -> Result<()> {
             so_source.display()
         );
     }
+    // 仓库不再附带预编译 .so（无法与源码对应、也无法审计），zygisk/ 目录在这里创建。
+    fs::create_dir_all(temp_dir.join("zygisk")).context("failed to create zygisk dir")?;
     file::copy(
         &so_source,
         temp_dir.join("zygisk/arm64-v8a.so"),

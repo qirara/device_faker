@@ -1,1 +1,3 @@
 /webroot
+# native 库只由 xtask 从源码编译后放进打包目录，不入库
+/zygisk/

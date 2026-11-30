@@ -40,6 +40,14 @@ def create_magisk_module_zip():
     module_dir = os.path.join(project_root, "module")
     output_dir = os.path.join(project_root, "output")
     
+    # 仓库不附带预编译 .so：直接打包 module/ 会得到缺少 native 库、或混入来历不明旧二进制的模块。
+    so_path = os.path.join(module_dir, "zygisk", "arm64-v8a.so")
+    if not os.path.isfile(so_path):
+        raise SystemExit(
+            "module/zygisk/arm64-v8a.so 不存在。请使用 `cargo run --package xtask -- build -r` "
+            "从源码编译并打包（产物在 output/）。"
+        )
+
     # 创建 output 目录（如果不存在）
     os.makedirs(output_dir, exist_ok=True)
     

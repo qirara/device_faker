@@ -22,7 +22,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    
+    env:
+      # Fork 里没有上游作者的 Telegram 机器人密钥：没有就跳过推送步骤，而不是带空 token 失败。
+      HAS_TG_SECRET: ${{ secrets.BOT_TOKEN != '' }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -77,14 +80,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y upx
 
+      # 上传 xtask 组装好的模块目录（含本次编译出的 zygisk/arm64-v8a.so）。
+      # 旧配置上传的是源码里的 module/，里面要么没有 .so，要么是仓库里遗留的旧预编译文件，
+      # 与本次源码并不对应。
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: device_faker
-          path: module/
-      
+          path: output/.temp/release/
+          if-no-files-found: error
+
       - name: Upload
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && env.HAS_TG_SECRET == 'true'
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
