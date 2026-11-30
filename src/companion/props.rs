@@ -9,8 +9,6 @@ use std::collections::{HashMap, HashSet};
 use log::{info, warn};
 use prop_rs_android::{resetprop::ResetProp, sys_prop};
 
-use super::protocol::RestoreRequest;
-
 /// Rebuild property areas for ALL distinct contexts touched by the given keys.
 /// More complete than single-context rebuild; handles custom_props spanning
 /// multiple SELinux contexts (e.g. ro.* + debug.* + gsm.*).
@@ -33,21 +31,6 @@ pub(super) fn rebuild_all_contexts(keys_iter: impl Iterator<Item = impl AsRef<st
             warn!("appcompat prop area rebuild for {ctx} failed (non-fatal): {e}");
         }
     }
-}
-
-pub(super) fn restore_properties(request: RestoreRequest) -> anyhow::Result<()> {
-    if request.props.is_empty() {
-        return Ok(());
-    }
-
-    for (key, value) in &request.props {
-        apply_resetprop(key, value)?;
-    }
-
-    // Rebuild after restoring originals to reclaim any holes.
-    rebuild_all_contexts(request.props.keys());
-
-    Ok(())
 }
 
 /// 属性在真机是否存在。返回 `None` = 无法判定（bionic 符号加载失败），调用方保守放行。
@@ -135,27 +118,57 @@ pub(super) fn resetprop_delete(key: &str) -> anyhow::Result<()> {
     }
 }
 
+/// 把逐键失败汇总成一个错误（全部成功返回 Ok）。
+fn summarize_failures(what: &str, total: usize, failed: Vec<String>) -> anyhow::Result<()> {
+    if failed.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "{what}: {} of {total} keys failed: {}",
+        failed.len(),
+        failed.join(", ")
+    )
+}
+
+/// 尽力写入整批属性：单个 key 失败只记录，**不中断**其余 key。
+///
+/// 旧实现用 `?` 逐个写，中途一个 key 失败就提前返回，后面的 key 既没写上，
+/// 也跳过了 rebuild。
 pub(super) fn apply_props_batch(
     props: &HashMap<String, String>,
     delete_props: &[String],
 ) -> anyhow::Result<()> {
+    let mut failed = Vec::new();
+
     for (key, value) in props {
-        apply_resetprop(key, value)?;
+        if let Err(e) = apply_resetprop(key, value) {
+            warn!("apply: {e}");
+            failed.push(key.clone());
+        }
     }
 
     for key in delete_props {
-        resetprop_delete(key)?;
+        if let Err(e) = resetprop_delete(key) {
+            warn!("apply: {e}");
+            failed.push(key.clone());
+        }
     }
 
     rebuild_all_contexts(props.keys().chain(delete_props.iter()));
 
-    Ok(())
+    summarize_failures("apply", props.len() + delete_props.len(), failed)
 }
 
+/// 尽力恢复整批属性：单个 key 失败只记录，**不中断**其余 key。
+///
+/// 旧实现在第一个写入失败处 `?` 返回，剩下的 key 会一直停留在伪装值上
+/// （全局可见，直到重启）。
 pub(super) fn restore_props_batch(
     backups: &HashMap<String, String>,
     absent_props: &HashSet<String>,
 ) -> anyhow::Result<()> {
+    let mut failed = Vec::new();
+
     for (key, value) in backups {
         if absent_props.contains(key) {
             // 备份时该 key 不存在 ⇒ 恢复"不存在"，而不是写成空值属性。
@@ -163,13 +176,14 @@ pub(super) fn restore_props_batch(
             if let Err(e) = resetprop_delete(key) {
                 warn!("restore: delete of originally-absent '{key}' failed: {e}");
             }
-        } else {
-            apply_resetprop(key, value)?;
+        } else if let Err(e) = apply_resetprop(key, value) {
+            warn!("restore: {e}");
+            failed.push(key.clone());
         }
     }
 
     // Rebuild using all backup keys to find the contexts.
     rebuild_all_contexts(backups.keys());
 
-    Ok(())
+    summarize_failures("restore", backups.len(), failed)
 }

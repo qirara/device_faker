@@ -215,6 +215,10 @@ manufacturer = "Custom"
 
 需要让检测工具（多数通过 `getprop` 子进程读取属性）也看到伪装值时，才需要开启 `companion_resetprop`；代价是应用运行期间伪装值对全局可见。
 
+> 🔒 **全局写入的安全限制**：`companion_resetprop = true` 时，模块拒绝全局写入或删除与调试通道相关的属性：`ctl.*`、`selinux.*`、`service.adb.*`、`persist.adb.*`、`persist.service.adb.*`、`ro.adb.*`、`sys.usb.*`、`persist.sys.usb.*`、`persist.vendor.usb.*`、`sys.powerctl`、`persist.sys.root_access`。`ro.debuggable` / `ro.force.debuggable` 只允许写成 `0`（或删除），`ro.secure` 只允许写成 `1`。这些键在默认模式（只影响本应用进程）下不受限制。
+>
+> DPI 伪装激活期间，原始密度会记录在 `/data/adb/device_faker/state/density.orig`；若会话被重启或进程被杀打断，开机后由 `service.sh` 自动恢复。
+
 ## 完整配置示例
 
 ```toml

@@ -6,11 +6,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use log::info;
+use log::{info, warn};
 
 use super::{
-    density::query_density_override,
+    density::{query_density_override, read_density_state},
     fgsource::{fg_ready, spawn_fg_observer_once, warn_fg_unavailable},
+    guard::strip_blocked,
     logfile::sync_log_level,
     procs::{process_start_time, reap_zombie_children, session_process_alive},
     props::{backup_property, property_exists},
@@ -80,6 +81,21 @@ pub(super) fn apply_resetprop_session(
         }
     }
 
+    // 安全护栏：拒绝全局写入/删除调试通道、adb 鉴权、USB 功能、init 控制等属性，
+    // 防止导入的模板借 root companion 打开远程调试（见 guard.rs）。
+    let refused = strip_blocked(&mut request.props, &mut request.delete_props);
+    if !refused.is_empty() {
+        warn!(
+            "Apply for '{}': refused {} security-sensitive keys for global write: {}",
+            request.package_name,
+            refused.len(),
+            refused.join(", ")
+        );
+    }
+    if request.props.is_empty() && request.delete_props.is_empty() && request.density.is_none() {
+        return Ok(HashMap::new());
+    }
+
     // 首次 Apply 时惰性启动前台源（UidObserver 事件驱动；失败退 0.5s 轮询）。
     spawn_fg_observer_once();
 
@@ -147,7 +163,17 @@ pub(super) fn apply_resetprop_session(
         }
     }
     let orig_density = if request.density.is_some() {
-        query_density_override()?
+        // 上次 DPI 会话没能正常收尾（激活中重启 / companion 被杀）时，此刻 `wm` 读到的
+        // 是残留的伪装密度；落盘记录里的才是真实原始值。
+        match read_density_state() {
+            Some(saved) => {
+                info!(
+                    "Apply: using persisted original density {saved:?} from an unfinished session"
+                );
+                saved
+            }
+            None => query_density_override()?,
+        }
     } else {
         None
     };

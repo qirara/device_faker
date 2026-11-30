@@ -214,6 +214,10 @@ All apps go through the same unified flow (no mode selection needed):
 
 Enable `companion_resetprop` only when detection tooling (usually reading through a `getprop` subprocess) must also see the spoofed values — the trade-off is that the spoofed properties are globally visible while the app runs.
 
+> 🔒 **Safety limits on global writes**: with `companion_resetprop = true` the module refuses to globally set or delete debug-channel properties: `ctl.*`, `selinux.*`, `service.adb.*`, `persist.adb.*`, `persist.service.adb.*`, `ro.adb.*`, `sys.usb.*`, `persist.sys.usb.*`, `persist.vendor.usb.*`, `sys.powerctl`, `persist.sys.root_access`. `ro.debuggable` / `ro.force.debuggable` may only be set to `0` (or deleted), and `ro.secure` only to `1`. These keys are not restricted in the default mode (which only affects the app's own process).
+>
+> While DPI spoofing is active, the original density is recorded in `/data/adb/device_faker/state/density.orig`; if the session is interrupted by a reboot or a killed process, `service.sh` restores it after boot.
+
 ## Complete Configuration Example
 
 ```toml

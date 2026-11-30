@@ -165,10 +165,35 @@ fn render_map(config: &Config) -> HashMap<String, String> {
     table
 }
 
+/// companion 日志级别跟随 `config.debug`（debug=false 完全不写日志）。
+fn sync_log_level(debug: bool) {
+    #[cfg(target_os = "android")]
+    crate::file_logger::set_level(if debug {
+        log::LevelFilter::Debug
+    } else {
+        log::LevelFilter::Off
+    });
+    #[cfg(not(target_os = "android"))]
+    let _ = debug;
+}
+
 /// companion 侧调用：config.toml 的 mtime 变了才重新渲染内存表。
 pub fn maybe_render() {
-    let Ok(metadata) = std::fs::metadata(crate::CONFIG_PATH) else {
-        return;
+    let metadata = match std::fs::metadata(crate::CONFIG_PATH) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            // 配置被删除：清空内存表。旧实现直接 return，删掉 config.toml 后
+            // companion 仍按旧配置继续伪装，直到重启。
+            *SPECS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            *LAST_RENDER
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            sync_log_level(false);
+            return;
+        }
+        Err(_) => return,
     };
     let Ok(mtime) = metadata.modified() else {
         return;
@@ -185,6 +210,7 @@ pub fn maybe_render() {
 
     match crate::load_config() {
         Ok(Some(config)) => {
+            sync_log_level(config.debug);
             let table = render_map(&config);
             let count = table.len();
             let mut guard = SPECS

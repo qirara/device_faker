@@ -50,6 +50,39 @@ const SOURCE_CONFIGS = {
   }
 >
 
+/**
+ * 在线模板库允许访问的主机（全部 https）。
+ *
+ * 请求 URL 里有一部分来自远端响应（git tree 的 path、contents API 的 download_url）；
+ * 不做白名单时，被篡改的响应可以把 WebView fetch / root shell 里的 curl 引到任意地址，
+ * 包括 `file:///data/...` 这类本地路径。
+ */
+const ALLOWED_HOSTS: ReadonlySet<string> = new Set([
+  'gitee.com',
+  'api.github.com',
+  'raw.githubusercontent.com',
+  'cdn.jsdelivr.net',
+])
+
+function assertAllowedUrl(url: string): void {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new Error(`Invalid template URL: ${url}`)
+  }
+
+  if (
+    parsed.protocol !== 'https:' ||
+    !ALLOWED_HOSTS.has(parsed.hostname) ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.port !== ''
+  ) {
+    throw new Error(`Blocked template URL: ${url}`)
+  }
+}
+
 export const TEMPLATE_CATEGORIES = {
   common: '通用设备',
   gaming: '游戏设备',
@@ -309,7 +342,8 @@ async function requestTextViaShell(
     `[ -z "$BB" ] && BB=$(ls /data/adb/*/busybox /data/adb/*/bin/busybox 2>/dev/null | head -n 1)`,
     // 不要用 exec 替换 shell：真机实测 libsu 抓不到 exec 之后的输出（返回空串），
     // 用 if/elif 顺序执行才能把 stdout 正常带回来。
-    `if [ -n "$CURL" ]; then "$CURL" -fsSL --connect-timeout ${timeout} --max-time ${timeout} -H 'Accept: ${escapedAccept}' '${escapedUrl}'`,
+    // --proto / --proto-redir：只允许 https，重定向也不例外（curl 默认还支持 file:// 等协议）。
+    `if [ -n "$CURL" ]; then "$CURL" -fsSL --proto '=https' --proto-redir '=https' --connect-timeout ${timeout} --max-time ${timeout} -H 'Accept: ${escapedAccept}' '${escapedUrl}'`,
     `elif [ -n "$WGET" ]; then "$WGET" -q -O - --timeout=${timeout} --header='Accept: ${escapedAccept}' '${escapedUrl}'`,
     `elif [ -n "$BB" ]; then "$BB" wget -q -O - -T ${timeout} --header='Accept: ${escapedAccept}' '${escapedUrl}'`,
     `else echo 'No usable HTTP tool (curl/wget/busybox) found' >&2; exit 127; fi`,
@@ -323,6 +357,8 @@ async function requestText(
   signal?: AbortSignal,
   accept: string = FETCH_ACCEPT_JSON
 ): Promise<string> {
+  assertAllowedUrl(url)
+
   try {
     return await requestTextViaFetch(url, signal, accept)
   } catch (error) {

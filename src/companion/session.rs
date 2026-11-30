@@ -9,10 +9,10 @@ use std::{
     sync::Mutex,
 };
 
-use log::{error, info};
+use log::{error, info, warn};
 
 use super::{
-    density::{restore_density, set_density},
+    density::{clear_density_state, restore_density, set_density, write_density_state},
     procs::session_process_alive,
     props::{apply_props_batch, restore_props_batch},
     watch::{generation_stale, invalidate, spawn_session_watch},
@@ -100,10 +100,18 @@ pub(super) fn activate_session(sess: &mut Session) {
             sess.package
         );
     }
-    if let Some(density) = sess.spec.density
-        && let Err(e) = set_density(Some(density))
-    {
-        error!("FG activation: density failed for '{}': {e}", sess.package);
+    if let Some(density) = sess.spec.density {
+        // 先落盘原始值再改密度：`wm density` 跨重启保留，会话中途重启 / companion
+        // 被杀时要靠这份记录恢复（见 density.rs 模块文档）。
+        if let Err(e) = write_density_state(sess.originals.orig_density) {
+            warn!(
+                "FG activation: failed to persist original density for '{}': {e}",
+                sess.package
+            );
+        }
+        if let Err(e) = set_density(Some(density)) {
+            error!("FG activation: density failed for '{}': {e}", sess.package);
+        }
     }
     sess.activated = true;
     info!(
@@ -124,11 +132,17 @@ pub(super) fn deactivate_session(sess: &mut Session, focused: &str) {
             sess.package
         );
     }
-    if let Err(e) = restore_density(sess.originals.orig_density) {
-        error!(
-            "FG handoff: density restore failed for '{}': {e}",
-            sess.package
-        );
+    // 只有配置了 dpi 的会话才动密度。旧实现无条件 restore：未配置 dpi 时
+    // `orig_density` 恒为 None ⇒ 每次失活都执行 `wm density reset`，把用户自己在
+    // 系统设置里调过的显示大小清掉。
+    if sess.spec.density.is_some() {
+        match restore_density(sess.originals.orig_density) {
+            Ok(()) => clear_density_state(),
+            Err(e) => error!(
+                "FG handoff: density restore failed for '{}': {e}",
+                sess.package
+            ),
+        }
     }
     sess.activated = false;
     // 本轮结束：代次 +1 让监视线程判作废；pidfd 路径阻塞在 epoll 里，顺手唤醒它。
