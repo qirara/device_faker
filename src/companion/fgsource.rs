@@ -34,14 +34,17 @@ pub(super) const FG_WARN_INTERVAL: Duration = Duration::from_secs(60);
 
 /// D2 限频 WARN：前台源未就绪时属性/密度一律不应用。
 pub(super) fn warn_fg_unavailable() {
-    static LAST: OnceLock<Mutex<Instant>> = OnceLock::new();
+    // 用 Option 表示「还没告警过」。旧实现初始化为 `Instant::now() - 60s`：开机后
+    // 单调时钟不足 60 秒时这个减法会 panic，而 release 构建 `panic = "abort"`，
+    // 会直接把 root companion 进程带走（开机自启的已配置 app 恰好会在这时触发）。
+    static LAST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
     let due = LAST
-        .get_or_init(|| Mutex::new(Instant::now() - FG_WARN_INTERVAL))
+        .get_or_init(|| Mutex::new(None))
         .lock()
         .map(|mut last| {
-            let notify = last.elapsed() >= FG_WARN_INTERVAL;
+            let notify = last.is_none_or(|at| at.elapsed() >= FG_WARN_INTERVAL);
             if notify {
-                *last = Instant::now();
+                *last = Some(Instant::now());
             }
             notify
         })

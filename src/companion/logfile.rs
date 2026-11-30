@@ -55,6 +55,7 @@ pub(super) fn write_log_lines_to_path(path: &str, lines: &[String]) -> anyhow::R
         fs::create_dir_all(parent)?;
     }
 
+    crate::file_logger::rotate_if_oversized(path);
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
 
     for line in lines {

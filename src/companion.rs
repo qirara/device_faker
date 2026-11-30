@@ -10,6 +10,7 @@
 //! | --- | --- |
 //! | [`protocol`] | 线路协议类型 + 长度前缀帧读写 |
 //! | [`apply`] | `Apply` 编排：去重、接管、采样 originals、登记未激活会话 |
+//! | [`guard`] | 全局属性写入安全护栏：拒绝 adb/USB/init 控制等敏感键 |
 //! | [`session`] | 前台门控会话状态机（D1/D4）：登记、激活/恢复、死亡回收 |
 //! | [`watch`] | 会话死亡监视：pidfd+epoll 事件驱动，老内核退 1 Hz 轮询 |
 //! | [`fgsource`] | 前台源装配：惰性启动 UidObserver（失败退 dumpsys 轮询） |
@@ -24,6 +25,7 @@
 mod apply;
 mod density;
 mod fgsource;
+mod guard;
 mod logfile;
 mod procs;
 mod props;
@@ -43,8 +45,9 @@ use zygisk_api::api::{V4, ZygiskApi};
 use self::{
     apply::apply_resetprop_session,
     logfile::write_log_lines,
-    props::restore_properties,
-    protocol::{ResetpropSessionRequest, read_companion_request, write_companion_response},
+    protocol::{
+        MAX_FRAME_LEN, ResetpropSessionRequest, read_companion_request, write_companion_response,
+    },
 };
 
 pub use self::protocol::{CompanionRequest, CompanionResponse, SpecRequest, WriteLogRequest};
@@ -100,6 +103,9 @@ pub fn send_companion_command(
             let mut len_buf = [0u8; 4];
             stream.read_exact(&mut len_buf)?;
             let resp_len = u32::from_le_bytes(len_buf) as usize;
+            if resp_len > MAX_FRAME_LEN {
+                anyhow::bail!("companion response too large ({resp_len} bytes)");
+            }
             let mut resp_buf = vec![0u8; resp_len];
             stream.read_exact(&mut resp_buf)?;
 
@@ -138,18 +144,6 @@ pub fn handle_companion_request(stream: &mut UnixStream) {
                 Ok(backups) => CompanionResponse::ok_with_backups(backups),
                 Err(err) => {
                     error!("Companion failed to apply resetprop session: {err}");
-                    CompanionResponse::err(err.to_string())
-                }
-            };
-            if let Err(e) = write_companion_response(stream, &response) {
-                warn!("Failed to write companion response: {e}");
-            }
-        }
-        CompanionRequest::Restore(request) => {
-            let response = match restore_properties(request) {
-                Ok(_) => CompanionResponse::ok(),
-                Err(err) => {
-                    error!("Companion failed to restore properties: {err}");
                     CompanionResponse::err(err.to_string())
                 }
             };

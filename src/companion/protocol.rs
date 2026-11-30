@@ -17,12 +17,19 @@ pub struct WriteLogRequest {
     pub lines: Vec<String>,
 }
 
+/// 单帧上限。正常请求/响应（单包 spec、一次 specialize 的日志）只有 KB 级；
+/// 不设上限时一个畸形的长度前缀就能让 root companion 尝试分配 4 GiB。
+pub(crate) const MAX_FRAME_LEN: usize = 8 * 1024 * 1024;
+
 pub(super) fn read_companion_request(stream: &mut UnixStream) -> anyhow::Result<CompanionRequest> {
     let mut len_buf = [0u8; 4];
     stream.read_exact(&mut len_buf)?;
     let payload_len = u32::from_le_bytes(len_buf) as usize;
     if payload_len == 0 {
         anyhow::bail!("empty request payload");
+    }
+    if payload_len > MAX_FRAME_LEN {
+        anyhow::bail!("request payload too large ({payload_len} bytes)");
     }
 
     let mut payload = vec![0u8; payload_len];
@@ -64,11 +71,6 @@ pub struct SpecRequest {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
-pub(crate) struct RestoreRequest {
-    pub(crate) props: HashMap<String, String>,
-}
-
-#[derive(Serialize, Deserialize, Debug)]
 #[serde(tag = "cmd", content = "payload")]
 pub enum CompanionRequest {
     /// 空请求：仅用于尽早拉起 companion（触发 spec 预渲染）。
@@ -76,7 +78,8 @@ pub enum CompanionRequest {
     /// 取某个包的预渲染 TOML（按顺序尝试多个键：pkg@uid → pkg）。
     GetSpec(SpecRequest),
     Apply(ResetpropSessionRequest),
-    Restore(RestoreRequest),
+    // 旧版的 `Restore`（任意属性全局写入）没有任何调用方，已移除以缩小 root 侧接口面；
+    // 恢复统一由会话状态机（session.rs）负责。
     WriteLog(WriteLogRequest),
 }
 
